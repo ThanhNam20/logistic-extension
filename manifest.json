@@ -15,14 +15,13 @@
     "128": "icon-128.png"
   },
   "permissions": [
-    "activeTab"
+    "activeTab",
+    "tabs"
   ],
   "content_scripts": [
     {
       "matches": [
-        "http://*/*",
-        "https://*/*",
-        "<all_urls>"
+        "https://ae-sea.apexworkflow.com/*"
       ],
       "js": [
         "src/pages/content/index.tsx"
