@@ -1,75 +1,19 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import Browser from 'webextension-polyfill';
 import {
-  GET_PO_VALUE_MESSAGE,
-  type PoLookupResponse,
-} from '@src/shared/messages';
-
-type ViewState = 'idle' | 'loading' | 'success' | 'empty' | 'error';
-
-const TARGET_HOST = 'ae-sea.apexworkflow.com';
-
-function isSupportedUrl(url?: string): boolean {
-  if (!url) {
-    return false;
-  }
-
-  try {
-    const parsedUrl = new URL(url);
-    return parsedUrl.hostname === TARGET_HOST && parsedUrl.protocol === 'https:';
-  } catch {
-    return false;
-  }
-}
+  createLoadingLookupState,
+  fetchCurrentTabPoValue,
+} from '@pages/popup/poLookup';
 
 export default function Popup() {
-  const [viewState, setViewState] = useState<ViewState>('idle');
-  const [poValue, setPoValue] = useState('');
-  const [statusMessage, setStatusMessage] = useState('Dang tai gia tri PO...');
+  const [lookupState, setLookupState] = useState(createLoadingLookupState);
   const [copyMessage, setCopyMessage] = useState('');
 
   const loadPoValue = useCallback(async () => {
-    setViewState('loading');
-    setStatusMessage('Dang tai gia tri PO...');
+    setLookupState(createLoadingLookupState());
     setCopyMessage('');
 
-    try {
-      const [activeTab] = await Browser.tabs.query({ active: true, currentWindow: true });
-
-      if (!activeTab?.id || !isSupportedUrl(activeTab.url)) {
-        setPoValue('');
-        setViewState('empty');
-        setStatusMessage('Extension chi hoat dong tren ae-sea.apexworkflow.com.');
-        return;
-      }
-
-      const response = await Browser.tabs.sendMessage(activeTab.id, {
-        type: GET_PO_VALUE_MESSAGE,
-      }) as PoLookupResponse;
-
-      if (response?.status === 'success' && response.value) {
-        setPoValue(response.value);
-        setViewState('success');
-        setStatusMessage('Da doc duoc gia tri PO tu bang PO Info.');
-        return;
-      }
-
-      if (response?.status === 'not-found') {
-        setPoValue('');
-        setViewState('empty');
-        setStatusMessage(response.message ?? 'Khong tim thay gia tri PO.');
-        return;
-      }
-
-      setPoValue('');
-      setViewState('error');
-      setStatusMessage(response?.message ?? 'Khong the doc gia tri PO tu trang hien tai.');
-    } catch (error) {
-      console.error('Failed to fetch PO value', error);
-      setPoValue('');
-      setViewState('error');
-      setStatusMessage('Khong the ket noi voi content script tren tab hien tai.');
-    }
+    const nextState = await fetchCurrentTabPoValue();
+    setLookupState(nextState);
   }, []);
 
   useEffect(() => {
@@ -90,6 +34,7 @@ export default function Popup() {
     };
   }, [copyMessage]);
 
+  const { poValue, statusMessage, viewState } = lookupState;
   const canCopy = viewState === 'success' && Boolean(poValue);
 
   const valueCardClasses = useMemo(() => {

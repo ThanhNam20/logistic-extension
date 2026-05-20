@@ -1,21 +1,17 @@
 import Browser from 'webextension-polyfill';
+import { isSupportedUrl } from '@src/shared/extension';
 
-const TARGET_ORIGIN = 'https://ae-sea.apexworkflow.com';
+async function getActiveTab(windowId?: number): Promise<Browser.Tabs.Tab | undefined> {
+	const tabs = await Browser.tabs.query(
+		windowId === undefined
+			? { active: true, currentWindow: true }
+			: { active: true, windowId },
+	);
 
-function isSupportedUrl(url?: string): boolean {
-	if (!url) {
-		return false;
-	}
-
-	try {
-		const parsedUrl = new URL(url);
-		return parsedUrl.origin === TARGET_ORIGIN;
-	} catch {
-		return false;
-	}
+	return tabs[0];
 }
 
-async function syncActionState(tabId?: number, tabUrl?: string): Promise<void> {
+async function syncActionStateForTab(tabId?: number, tabUrl?: string): Promise<void> {
 	if (typeof tabId !== 'number') {
 		return;
 	}
@@ -30,46 +26,59 @@ async function syncActionState(tabId?: number, tabUrl?: string): Promise<void> {
 	await Browser.action.disable(tabId);
 }
 
-async function syncCurrentWindowActionState(): Promise<void> {
-	const tabs = await Browser.tabs.query({ active: true, currentWindow: true });
-	const [activeTab] = tabs;
-	await syncActionState(activeTab?.id, activeTab?.url);
+async function syncCurrentWindowActionState(windowId?: number): Promise<void> {
+	const activeTab = await getActiveTab(windowId);
+	await syncActionStateForTab(activeTab?.id, activeTab?.url);
 }
 
-Browser.tabs.onActivated.addListener(async ({ tabId }) => {
-	await syncActionState(tabId);
+function runTask(task: () => Promise<void>): void {
+	void task().catch((error) => {
+		console.error('Background task failed', error);
+	});
+}
+
+Browser.tabs.onActivated.addListener(({ tabId }) => {
+	runTask(async () => {
+		await syncActionStateForTab(tabId);
+	});
 });
 
-Browser.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
-	if (!tab.active) {
-		return;
-	}
+Browser.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+	runTask(async () => {
+		if (!tab.active) {
+			return;
+		}
 
-	if (!changeInfo.url && changeInfo.status !== 'complete') {
-		return;
-	}
+		if (!changeInfo.url && changeInfo.status !== 'complete') {
+			return;
+		}
 
-	await syncActionState(tabId, changeInfo.url ?? tab.url);
+		await syncActionStateForTab(tabId, changeInfo.url ?? tab.url);
+	});
 });
 
-Browser.windows.onFocusChanged.addListener(async (windowId) => {
-	if (windowId === Browser.windows.WINDOW_ID_NONE) {
-		return;
-	}
+Browser.windows.onFocusChanged.addListener((windowId) => {
+	runTask(async () => {
+		if (windowId === Browser.windows.WINDOW_ID_NONE) {
+			return;
+		}
 
-	const tabs = await Browser.tabs.query({ active: true, windowId });
-	const [activeTab] = tabs;
-	await syncActionState(activeTab?.id, activeTab?.url);
+		await syncCurrentWindowActionState(windowId);
+	});
 });
 
 Browser.runtime.onInstalled.addListener(() => {
-	void syncCurrentWindowActionState();
+	runTask(async () => {
+		await syncCurrentWindowActionState();
+	});
 });
 
 Browser.runtime.onStartup.addListener(() => {
-	void syncCurrentWindowActionState();
+	runTask(async () => {
+		await syncCurrentWindowActionState();
+	});
 });
 
-void syncCurrentWindowActionState();
-
-console.log('background script loaded');
+runTask(async () => {
+	await syncCurrentWindowActionState();
+});
